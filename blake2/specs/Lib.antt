@@ -1,0 +1,13 @@
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Rfc7693` is the definition. `State` says what a hasher is after a message. The contracts for callers mention nothing
+-- else. `Internal` is for the steps inside this crate, and `Lemmas` has facts for callers.
+
+pub mod Internal
+pub mod Lemmas
+pub mod Rfc7693
+pub mod State
+pub from Internal use *
+pub from Rfc7693 use *
+pub from State use *

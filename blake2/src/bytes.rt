@@ -1,0 +1,95 @@
+// Copyright 2026 The evm-rattle Authors
+// Copyright 2026 The blake2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Words and bytes
+
+use core::slice::{chunk_at_mut, copy_chunk_at};
+
+ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
+
+/// The eight bytes at `at`, the lowest first
+#[inline(always)]
+fn word(input: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length input.now }
+    ensures { result ≡ specs.word input.now at }
+{
+    u64::from_le_bytes(copy_chunk_at::<u8, 8>(input, at))
+}
+
+/// The words of the block of 128 bytes at `at`
+#[inline(always)]
+pub(crate) fn load(input: &[u8], at: usize) -> [u64; 16]
+    requires { at + 128 ≤ length input.now }
+    ensures { result ≡ specs.words 16 input.now at }
+{
+    [
+        word(input, at),
+        word(input, at + 8),
+        word(input, at + 16),
+        word(input, at + 24),
+        word(input, at + 32),
+        word(input, at + 40),
+        word(input, at + 48),
+        word(input, at + 56),
+        word(input, at + 64),
+        word(input, at + 72),
+        word(input, at + 80),
+        word(input, at + 88),
+        word(input, at + 96),
+        word(input, at + 104),
+        word(input, at + 112),
+        word(input, at + 120),
+    ]
+}
+
+/// Eight words as bytes
+pub(crate) fn to_bytes(words: &[u64; 8]) -> [u8; 64]
+    ensures { result ≡ specs.to_bytes words.now }
+{
+    let mut bytes = [0; 64];
+    *chunk_at_mut::<u8, 8>(&mut bytes, 0) = words[0].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 8) = words[1].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 16) = words[2].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 24) = words[3].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 32) = words[4].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 40) = words[5].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 48) = words[6].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 56) = words[7].to_le_bytes();
+    bytes
+}
+
+/// Writes `source` into `target` from `at` on.
+#[inline(always)]
+pub(crate) fn put(target: &mut [u8], at: usize, source: &[u8])
+    requires { at + length source.now ≤ length target.old }
+    ensures { target.new ≡ specs.paste at target.old source.now }
+{
+    target.split_at_mut(at).1.split_at_mut(source.len()).0.copy_from_slice(source);
+}
+
+/// The first `N` bytes
+#[inline]
+pub(crate) fn first<const N: usize>(bytes: &[u8; 64]) -> [u8; N]
+    requires { N ≤ 64 }
+    ensures { result ≡ take N bytes.now }
+{
+    let mut out = [0; N];
+    out.copy_from_slice(bytes.split_at(N).0);
+    out
+}
+
+/// Whether two strings of the same length are equal. It looks at all bytes, wherever they differ.
+#[inline(never)]
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool
+    requires { length a.now ≡ length b.now }
+    ensures { result ≡ text_eq a.now b.now }
+{
+    let mut different: u8 = 0;
+    let mut i = 0;
+    while i < a.len() {
+        different |= a[i] ^ b[i];
+        i += 1;
+    }
+    different == 0
+}

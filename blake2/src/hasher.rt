@@ -1,0 +1,129 @@
+// Copyright 2026 The blake2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The hash function without a key
+
+use crate::bytes::first;
+use crate::digest::Digest;
+use crate::state::State;
+use std::fmt;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+
+/// A message that is being hashed with BLAKE2b, for a digest of `N` bytes. `N` is 16, 20, 28, 32, 48 or 64.
+#[derive(Drop)]
+pub struct Blake2b<const N: usize> {
+    state: State,
+}
+
+/// BLAKE2b-128
+pub type Blake2b128 = Blake2b<16>;
+/// BLAKE2b-256
+pub type Blake2b256 = Blake2b<32>;
+/// BLAKE2b-512
+pub type Blake2b512 = Blake2b<64>;
+
+impl<const N: usize> Model for Blake2b<N> {
+    ghost Value = { specs.Hasher };
+    ghost Blake2b = { λ state. state };
+}
+
+impl<const N: usize> Clone for Blake2b<N> {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    #[inline]
+    fn clone(&self) -> Blake2b<N> {
+        Blake2b { state: self.state.clone() }
+    }
+}
+
+/// Doesn't show anything of the message.
+impl<const N: usize> fmt::Debug for Blake2b<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Blake2b { ... }")
+    }
+}
+
+impl<const N: usize> Blake2b<N> {
+    #[inline]
+    fn start() -> Blake2b<N>
+        requires { N ≤ 64 }
+        ensures { result ≡ specs.after N [] [] }
+    {
+        Blake2b { state: State::new(0, N) }
+    }
+
+    #[inline]
+    fn grow(&mut self, bytes: &[u8])
+        ensures {
+            (message : List ℕ) → self.old ≡ specs.after N [] message → self.new ≡ specs.after N [] (message ++ bytes.now)
+        }
+    {
+        self.state.update(bytes);
+    }
+
+    #[inline]
+    fn digest_so_far(&self) -> [u8; N]
+        requires { N ≤ 64 }
+        ensures { (message : List ℕ) → self.now ≡ specs.after N [] message → result ≡ specs.blake2b N [] message }
+    {
+        first(&self.state.finish())
+    }
+}
+
+macro_rules! sizes {
+    ($($size:literal)*) => { $(
+        impl Default for Blake2b<$size> {
+            ghost is_default = { λ it. it ≡ specs.after $size [] [] };
+
+            #[inline]
+            fn default() -> Blake2b<$size> {
+                Blake2b::<$size>::new()
+            }
+        }
+
+        impl Digest for Blake2b<$size> {
+            type Output = [u8; $size];
+
+            ghost after = { specs.after $size [] };
+            ghost digest_of = { specs.blake2b $size [] };
+            ghost size = { $size };
+
+            #[inline]
+            fn new() -> Blake2b<$size> {
+                Blake2b::<$size>::start()
+            }
+
+            #[inline]
+            fn update_bytes(&mut self, bytes: &[u8]) {
+                self.grow(bytes);
+            }
+
+            #[inline]
+            fn finalize(self) -> [u8; $size] {
+                self.digest_so_far()
+            }
+
+            #[inline]
+            fn finalize_reset(&mut self) -> [u8; $size] {
+                let digest = self.digest_so_far();
+                *self = Blake2b::<$size>::start();
+                digest
+            }
+
+            #[inline]
+            fn reset(&mut self) {
+                *self = Blake2b::<$size>::start();
+            }
+
+            #[inline]
+            fn output_size() -> usize {
+                $size
+            }
+        }
+    )* };
+}
+
+sizes!(16 20 28 32 48 64);

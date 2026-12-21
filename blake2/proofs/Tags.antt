@@ -1,0 +1,65 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Two tags are the same if no byte differs.
+from RattleGenerated.Prelude use ThisTarget
+mod Tags ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌≤◌
+use Rattle.blake2.crate.needs as needs
+from Rattle.blake2.specs.Internal use equal
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from RattleGenerated.Prelude use ◌↔◌
+from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from native.Bool use eqb
+from native.List use get_elem?, length, take, take_of_length-le
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- `different` stays 0 as long as the bytes agree.
+still-zero : (d x y : ℕ) → eqb (bit_or d (bit_xor x y)) 0 ≡ (eqb d 0 && eqb x y)
+still-zero d x y = grind_qf (bit_or-eq-zero_iff d (bit_xor x y), bit_xor-eq-zero_iff x y)
+
+one-more : (a b : List ℕ) (i x y : ℕ) → get_elem? a i ≡ some x → get_elem? b i ≡ some y →
+    (equal (take i a) (take i b) && eqb x y) ≡ equal (take (suc i) a) (take (suc i) b)
+one-more [] b i x y at_a at_b = absurd (none-ne-some x at_a)
+one-more (p ∷ a) [] i x y at_a at_b = absurd (none-ne-some y at_b)
+one-more (p ∷ a) (q ∷ b) zero x y at_a at_b = grind_qf (some-injective p x at_a, some-injective q y at_b)
+one-more (p ∷ a) (q ∷ b) (suc i) x y at_a at_b = grind_qf (one-more a b i x y at_a at_b)
+
+equal-is : (a b : List ℕ) → (equal a b ≡ true) ↔ (a ≡ b)
+equal-is [] [] = (λ _. refl, λ _. refl)
+equal-is [] (y ∷ b) = grind
+equal-is (x ∷ a) [] = grind
+equal-is (x ∷ a) (y ∷ b) = grind only (equal-is a b)
+
+-- The library's equality of texts is the same.
+as_text : (a b : List ℕ) → equal a b ≡ text_eq a b
+as_text a b = grind_qf only (equal-is a b, text_eq-eq a b)
+
+pub bytes-same-loop-i-preserved {𝓁} : needs.bytes-same-loop-i-preserved-goal {𝓁}
+bytes-same-loop-i-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let up : suc i ≡ known.i.result = omega only known.i.is in
+    (omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+      ap (λ d. eqb d 0) known.different.is
+      ∙ still-zero known.loop-i.different known.element-a.value known.element-b.value
+      ∙ ap (λ s. s && eqb known.element-a.value known.element-b.value) known.loop-i.invariant.1
+      ∙ one-more a b i known.element-a.value known.element-b.value known.element-a.is known.element-b.is
+      ∙ ap (λ n. equal (take n a) (take n b)) up)
+
+pub bytes-same-returns {𝓁} : needs.bytes-same-returns-goal {𝓁}
+bytes-same-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let all : length a ≤ i = omega (known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant.1
+    ∙ ap₂ equal (take_of_length-le a all) (take_of_length-le b (omega (all, known.requires)))
+    ∙ as_text a b

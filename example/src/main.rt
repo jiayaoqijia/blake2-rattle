@@ -1,0 +1,66 @@
+// Copyright 2026 The blake2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Checksums and authenticated messages with BLAKE2b, and what they are proved to be.
+
+#![targets("x86_64-linux")]
+
+use blake2::digest::{KeyInit, Mac};
+use blake2::{Blake2b256, Blake2bMac, Digest};
+
+ghost { from Rattle.blake2.specs use blake2b };
+
+/// The checksum of a file that arrives in two pieces.
+#[total]
+pub fn checksum(first: &[u8], second: &[u8]) -> [u8; 32]
+    ensures { result ≡ blake2b 32 [] (first.now ++ second.now) }
+{
+    let mut hasher = Blake2b256::new();
+    hasher.update(first);
+    hasher.update(second);
+    hasher.finalize()
+}
+
+/// The tag of a message under a key of 32 bytes.
+#[total]
+pub fn seal(key: &[u8; 32], message: &[u8]) -> [u8; 32]
+    ensures { result ≡ blake2b 32 key.now message.now }
+{
+    let mac = match Blake2bMac::<32>::new_from_slice(key) {
+        Ok(mac) => mac,
+        Err(_) => return [0; 32],
+    };
+    mac.chain_update(message).finalize().into_bytes()
+}
+
+/// Whether `tag` is the tag of this message.
+#[total]
+pub fn open(key: &[u8; 32], message: &[u8], tag: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (tag.now ≡ blake2b 32 key.now message.now) }
+{
+    match Blake2bMac::<32>::new_from_slice(key) {
+        Ok(mac) => mac.chain_update(message).verify_slice(tag).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Prints bytes in hexadecimal.
+#[unconfined]
+fn show(what: &str, bytes: &[u8]) {
+    print!("{}: ", what);
+    for byte in bytes {
+        print!("{:02x}", byte);
+    }
+    println!();
+}
+
+#[unconfined]
+fn main() {
+    show("checksum", &checksum(b"hello ", b"world"));
+    let key = [7; 32];
+    let tag = seal(&key, b"pay 5 to Ada");
+    show("tag", &tag);
+    println!("the message with its tag: {}", open(&key, b"pay 5 to Ada", &tag));
+    println!("another message with it: {}", open(&key, b"pay 500 to Ada", &tag));
+    println!("half of the tag: {}", open(&key, b"pay 5 to Ada", &tag[..16]));
+}

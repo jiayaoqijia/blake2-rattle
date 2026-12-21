@@ -1,0 +1,258 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on the chain of blocks, and on what a state holds. Nothing here depends on what the function F does.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.blake2.specs.Internal use chain, paste
+from Rattle.blake2.specs.Rfc7693 use F, block, blocks_in, chained, compress, fill, hashed, word, words
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.blake2.specs.State use Hasher, holding, taken
+from native.Bool use eqb
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-replicate, drop_left, drop_of_length-le, length, length-append, length-drop,
+    length-take_of_le, replicate, take, take-append-drop, take-append_of_le, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Words of a part of a list
+
+word-front : (front back : List ℕ) (place : ℕ) → place + 8 ≤ length front → word (front ++ back) place ≡ word front place
+word-front front back place fits =
+    ap (λ it. of_little_endian it)
+      (ap (take 8) (drop-append_of_le place front back (omega only fits))
+        ∙ take-append_of_le 8 (drop place front) back (omega only (fits, length-drop place front)))
+
+words-front : (n : ℕ) (front back : List ℕ) (place : ℕ) → place + 8 * n ≤ length front →
+    words n (front ++ back) place ≡ words n front place
+words-front zero front back place fits = refl
+words-front (suc n) front back place fits =
+    ap₂ ◌∷◌ (word-front front back place (omega only fits)) (words-front n front back (place + 8) (omega only fits))
+
+drop-back : (front back : List ℕ) (size place : ℕ) → length front ≡ size →
+    drop (size + place) (front ++ back) ≡ drop place back
+drop-back front back size place is =
+    sym (drop-drop place size (front ++ back))
+    ∙ ap (drop place) (ap (λ n. drop n (front ++ back)) (sym is) ∙ drop_left front back)
+
+words-back : (n : ℕ) (front back : List ℕ) (size place : ℕ) → length front ≡ size →
+    words n (front ++ back) (size + place) ≡ words n back place
+words-back zero front back size place is = refl
+words-back (suc n) front back size place is =
+    ap₂ ◌∷◌ (ap (λ it. of_little_endian (take 8 it)) (drop-back front back size place is))
+      (ap (words n (front ++ back)) {x = size + place + 8} {y = size + (place + 8)} (omega only)
+        ∙ words-back n front back size (place + 8) is)
+
+-- ---- The chain
+
+-- F takes the number of bytes modulo 2 ^ 128.
+pub F-wraps : (h m : List ℕ) (t u : ℕ) (f : Bool) → t % 2 ^ 128 ≡ u % 2 ^ 128 → F h m t f ≡ F h m u f
+F-wraps h m t u f same =
+    let low : t % 2 ^ 64 ≡ u % 2 ^ 64 = omega only same in
+    let high : t / 2 ^ 64 % 2 ^ 64 ≡ u / 2 ^ 64 % 2 ^ 64 = omega only same in
+    ap₂ (λ a b. compress 12 h m a b f) low high
+
+chain-wraps : (h bytes : List ℕ) (s u n : ℕ) → s % 2 ^ 128 ≡ u % 2 ^ 128 → chain h s bytes n ≡ chain h u bytes n
+chain-wraps h bytes s u zero same = refl
+chain-wraps h bytes s u (suc n) same =
+    ap (λ it. F it (block bytes n) (s + 128 * suc n) false) (chain-wraps h bytes s u n same)
+    ∙ F-wraps (chain h u bytes n) (block bytes n) (s + 128 * suc n) (u + 128 * suc n) false (omega only same)
+
+-- The RFC's loop is the chain from 0.
+pub from-zero : (h bytes : List ℕ) (n : ℕ) → chained h bytes n ≡ chain h 0 bytes n
+from-zero h bytes zero = refl
+from-zero h bytes (suc n) =
+    ap (λ it. F it (block bytes n) ((n + 1) * 128) false) (from-zero h bytes n)
+    ∙ ap (λ t. F (chain h 0 bytes n) (block bytes n) t false) {y = 0 + 128 * suc n} (omega only)
+
+-- The hash value after `n` blocks doesn't depend on what follows them.
+chain-front : (h : List ℕ) (s : ℕ) (front back : List ℕ) (n : ℕ) → 128 * n ≤ length front →
+    chain h s (front ++ back) n ≡ chain h s front n
+chain-front h s front back zero fits = refl
+chain-front h s front back (suc n) fits =
+    ap₂ (λ it m. F it m (s + 128 * suc n) false) (chain-front h s front back n (omega only fits))
+      (words-front 16 front back (128 * n) (omega only fits))
+
+-- The chain can stop after `k` blocks, and go on from there.
+chain-more : (h : List ℕ) (s : ℕ) (front back : List ℕ) (k n : ℕ) → length front ≡ 128 * k →
+    chain (chain h s front k) (s + 128 * k) back n ≡ chain h s (front ++ back) (k + n)
+chain-more h s front back k zero size =
+    sym (chain-front h s front back k (omega only size)) ∙ ap (chain h s (front ++ back)) {x = k} {y = k + 0} (omega only)
+chain-more h s front back k (suc n) size =
+    let place : 128 * (k + n) ≡ 128 * k + 128 * n = omega only in
+    let next : block back n ≡ block (front ++ back) (k + n) =
+      sym (words-back 16 front back (128 * k) (128 * n) size) ∙ ap (words 16 (front ++ back)) (sym place) in
+    let count : s + 128 * k + 128 * suc n ≡ s + 128 * suc (k + n) = omega only in
+    ap₂ (λ it m. F it m (s + 128 * k + 128 * suc n) false) (chain-more h s front back k n size) next
+    ∙ ap (λ t. F (chain h s (front ++ back) (k + n)) (block (front ++ back) (k + n)) t false) count
+    ∙ ap (chain h s (front ++ back)) {x = suc (k + n)} {y = k + suc n} (omega only)
+
+-- ---- Writing into a buffer
+
+pub paste-front : (at : ℕ) (old new : List ℕ) → at ≤ length old →
+    take (at + length new) (paste at old new) ≡ take at old ++ new
+paste-front at old new fits =
+    let size : length (take at old ++ new) ≡ at + length new =
+      omega only (length-append (take at old) new, length-take_of_le at old fits) in
+    ap (take (at + length new)) (sym (append_assoc (take at old) new (drop (at + length new) old)))
+    ∙ ap (λ n. take n ((take at old ++ new) ++ drop (at + length new) old)) (sym size)
+    ∙ take_left (take at old ++ new) (drop (at + length new) old)
+
+paste-fills : (at : ℕ) (old new : List ℕ) → at + length new ≡ length old → paste at old new ≡ take at old ++ new
+paste-fills at old new ends =
+    ap (λ l. take at old ++ (new ++ l)) (drop_of_length-le old (omega only ends))
+    ∙ ap (λ l. take at old ++ l) (append-nil new)
+
+-- What two splits and a copy leave of a buffer
+pub put-is : (old source new a a2 b b2 c2 d d2 : List ℕ) (at size : ℕ) → size ≡ length source →
+    a ≡ take at old → b ≡ drop at old → new ≡ a2 ++ b2 → a2 ≡ a → d ≡ drop size b → b2 ≡ c2 ++ d2 →
+    c2 ≡ source → d2 ≡ d → new ≡ paste at old source
+put-is old source new a a2 b b2 c2 d d2 at size is_size is_a is_b is_new is_a2 is_d is_b2 is_c2 is_d2 =
+    let rest : drop size b ≡ drop (at + length source) old =
+      ap (drop size) is_b ∙ drop-drop size at old ∙ ap (λ n. drop (at + n) old) is_size in cc
+
+-- ---- What a state holds
+
+abbrev pub state : (h : List ℕ) (count : ℕ) (buffer : List ℕ) (kept : ℕ) → Hasher
+state h count buffer kept = record { value = h; count = count; rest = take kept buffer }
+
+pub record Holds (h all value buffer : List ℕ) (total num : ℕ) : Type 0 where
+  pub chained : value ≡ chain h 0 all (taken all)
+  pub count : total ≡ 128 * taken all % 2 ^ 128
+  pub rest : take num buffer ≡ drop (128 * taken all) all
+  pub size : num ≡ length all - 128 * taken all
+
+pub holds : (h all value buffer : List ℕ) (count kept : ℕ) → length buffer ≡ 128 → kept ≤ 128
+    → state value count buffer kept ≡ holding h all → Holds h all value buffer count kept
+unfolding holding
+holds h all value buffer count kept room fits is =
+    let rest : take kept buffer ≡ drop (128 * taken all) all = ap (λ it. it.rest) is in
+    record {
+      chained = ap (λ it. it.value) is ∙ from-zero h all (taken all);
+      count = ap (λ it. it.count) is;
+      rest = rest;
+      size = omega only (length-take_of_le kept buffer (omega only (room, fits)), ap length rest,
+        length-drop (128 * taken all) all);
+    }
+
+pub is-holding : (h all value buffer : List ℕ) (count kept : ℕ) → value ≡ chain h 0 all (taken all)
+    → count ≡ 128 * taken all % 2 ^ 128 → take kept buffer ≡ drop (128 * taken all) all
+    → state value count buffer kept ≡ holding h all
+unfolding holding
+is-holding h all value buffer count kept chained_is count_is rest_is = λ i. record {
+    value = (chained_is ∙ sym (from-zero h all (taken all))) i;
+    count = count_is i;
+    rest = rest_is i;
+  }
+
+-- A piece that fits into the buffer goes there, also if it fills it.
+pub kept-short : (h all value buffer buffer2 piece : List ℕ) (count kept : ℕ) → length buffer ≡ 128
+    → Holds h all value buffer count kept → kept + length piece ≤ 128 → buffer2 ≡ paste kept buffer piece
+    → state value count buffer2 (kept + length piece) ≡ holding h (all ++ piece)
+kept-short h all value buffer buffer2 piece count kept room held short is_buffer2 =
+    let n = taken all in
+    let size : length (all ++ piece) ≡ length all + length piece = length-append all piece in
+    let same : taken (all ++ piece) ≡ n = omega only (size, held.size, short) in
+    let inside : 128 * n ≤ length all = omega only in
+    is-holding h (all ++ piece) value buffer2 count (kept + length piece)
+      (held.chained ∙ sym (chain-front h 0 all piece n inside) ∙ ap (chain h 0 (all ++ piece)) (sym same))
+      (held.count ∙ ap (λ it. 128 * it % 2 ^ 128) (sym same))
+      (ap (take (kept + length piece)) is_buffer2
+        ∙ paste-front kept buffer piece (omega only (room, short))
+        ∙ ap (λ it. it ++ piece) held.rest
+        ∙ sym (drop-append_of_le (128 * n) all piece inside)
+        ∙ ap (λ it. drop (128 * it) (all ++ piece)) (sym same))
+
+-- After `k` whole blocks, `front`, come more bytes. All blocks but the last of these are hashed, and that one is kept.
+pub kept-long : (h front value value2 rest tail old buffer2 : List ℕ) (k count count2 blocks : ℕ)
+    → length front ≡ 128 * k → value ≡ chain h 0 front k → count ≡ 128 * k % 2 ^ 128
+    → 0 < length rest → blocks ≡ (length rest - 1) / 128
+    → value2 ≡ chain value count rest blocks → count2 ≡ (count + 128 * blocks) % 2 ^ 128
+    → tail ≡ drop (128 * blocks) rest → buffer2 ≡ paste 0 old tail
+    → state value2 count2 buffer2 (0 + length tail) ≡ holding h (front ++ rest)
+kept-long h front value value2 rest tail old buffer2 k count count2 blocks size is_value is_count some is_blocks is_value2
+    is_count2 is_tail is_buffer2 =
+    let all : taken (front ++ rest) ≡ k + blocks = omega only (length-append front rest, size, some, is_blocks) in
+    is-holding h (front ++ rest) value2 buffer2 count2 (0 + length tail)
+      (is_value2
+        ∙ chain-wraps value rest count (0 + 128 * k) blocks (omega only is_count)
+        ∙ ap (λ it. chain it (0 + 128 * k) rest blocks) is_value
+        ∙ chain-more h 0 front rest k blocks size
+        ∙ ap (chain h 0 (front ++ rest)) (sym all))
+      (omega only (is_count2, is_count, all))
+      (ap (take (0 + length tail)) is_buffer2 ∙ paste-front 0 old tail (omega only)
+        ∙ is_tail
+        ∙ sym (drop-back front rest (128 * k) (128 * blocks) size)
+        ∙ ap (λ it. drop it (front ++ rest)) {x = 128 * k + 128 * blocks} {y = 128 * taken (front ++ rest)}
+          (omega only all))
+
+-- The start of a long piece fills the buffer, and its block is hashed first.
+pub filled : (h all value buffer buffer2 value2 first : List ℕ) (count kept : ℕ) → length buffer ≡ 128
+    → Holds h all value buffer count kept → kept + length first ≡ 128 → 0 < kept
+    → buffer2 ≡ paste kept buffer first → value2 ≡ chain value count buffer2 1
+    → (length (all ++ first) ≡ 128 * (taken all + 1)) × (value2 ≡ chain h 0 (all ++ first) (taken all + 1))
+filled h all value buffer buffer2 value2 first count kept room held full some is_buffer2 is_value2 =
+    let n = taken all in
+    let front = take (128 * n) all in
+    let back = drop (128 * n) all in
+    let inside : 128 * n ≤ length all = omega only in
+    let size : length front ≡ 128 * n = length-take_of_le (128 * n) all inside in
+    let whole : front ++ back ≡ all = take-append-drop (128 * n) all in
+    let is_block : buffer2 ≡ back ++ first =
+      is_buffer2 ∙ paste-fills kept buffer first (omega only (full, room)) ∙ ap (λ it. it ++ first) held.rest in
+    let is_value : value ≡ chain h 0 front n =
+      held.chained ∙ ap (λ it. chain h 0 it n) (sym whole) ∙ chain-front h 0 front back n (omega only size) in
+    (omega only (length-append all first, held.size, full, some),
+      is_value2
+      ∙ chain-wraps value buffer2 count (0 + 128 * n) 1 (omega only held.count)
+      ∙ ap₂ (λ it bytes. chain it (0 + 128 * n) bytes 1) is_value is_block
+      ∙ chain-more h 0 front (back ++ first) n 1 size
+      ∙ ap (λ it. chain h 0 it (n + 1)) (sym (append_assoc front back first) ∙ ap (λ it. it ++ first) whole))
+
+-- An empty buffer means that nothing came before.
+pub nothing : (h all value buffer : List ℕ) (count kept : ℕ) → Holds h all value buffer count kept → kept ≡ 0
+    → (all ≡ []) × (value ≡ h) × (count ≡ 0)
+nothing h [] value buffer count kept held empty = (refl, held.chained, held.count)
+nothing h (x ∷ all) value buffer count kept held empty = absurd (omega only (held.size, empty))
+
+-- ---- The last block
+
+blocks-are : (size : ℕ) → blocks_in size ≡ suc ((size - 1) / 128)
+blocks-are zero = refl
+blocks-are (suc n) =
+    let some : eqb (suc n) 0 ≡ false = grind only in
+    rw some (omega only)
+
+pub last-block : (h all value buffer last : List ℕ) (count kept t : ℕ) → length buffer ≡ 128 → kept ≤ 128
+    → Holds h all value buffer count kept
+    → last ≡ paste 0 (replicate 128 0) (take kept buffer) → t ≡ (count + kept) % 2 ^ 128
+    → F value (words 16 last 0) t true ≡ hashed h all
+last-block h all value buffer last count kept t room fits held is_last is_t =
+    let n = taken all in
+    let front = take (128 * n) all in
+    let back = drop (128 * n) all in
+    let blocks : blocks_in (length all) ≡ suc n = blocks-are (length all) in
+    let before : blocks_in (length all) - 1 ≡ n = omega only blocks in
+    let z = 128 * blocks_in (length all) - length all in
+    let inside : 128 * n ≤ length all = omega only in
+    let size : length front ≡ 128 * n = length-take_of_le (128 * n) all inside in
+    let zeros : drop (0 + length back) (replicate 128 0) ≡ replicate z 0 =
+      drop-replicate (0 + length back) 128 0
+      ∙ ap (λ it. replicate it 0) {x = 128 - (0 + length back)} {y = z}
+        (omega only (blocks, length-drop (128 * n) all, held.size, fits)) in
+    let is : last ≡ back ++ replicate z 0 =
+      is_last ∙ ap (paste 0 (replicate 128 0)) held.rest ∙ ap (λ it. back ++ it) zeros in
+    let split : fill all ≡ front ++ (back ++ replicate z 0) =
+      ap (λ it. it ++ replicate z 0) (sym (take-append-drop (128 * n) all)) ∙ append_assoc front back (replicate z 0) in
+    let same_block : words 16 last 0 ≡ block (fill all) n =
+      ap (λ it. words 16 it 0) is
+      ∙ sym (words-back 16 front (back ++ replicate z 0) (128 * n) 0 size)
+      ∙ ap (words 16 (front ++ (back ++ replicate z 0))) {x = 128 * n + 0} {y = 128 * n} (omega only)
+      ∙ ap (λ it. words 16 it (128 * n)) (sym split) in
+    let same_value : value ≡ chained h (fill all) n =
+      held.chained ∙ sym (chain-front h 0 all (replicate z 0) n inside) ∙ sym (from-zero h (fill all) n) in
+    F-wraps value (words 16 last 0) t (length all) true (omega only (is_t, held.count, held.size))
+    ∙ ap₂ (λ a b. F a b (length all) true) same_value same_block
+    ∙ ap (λ it. F (chained h (fill all) it) (block (fill all) it) (length all) true) (sym before)

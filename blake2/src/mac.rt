@@ -1,0 +1,144 @@
+// Copyright 2026 The blake2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The hash function with a key, which gives a message authentication code
+
+use crate::bytes::{first, put, same};
+use crate::digest::{CtOutput, InvalidLength, KeyInit, Mac, MacError};
+use crate::state::State;
+use std::fmt;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+
+/// A message that is being authenticated with BLAKE2b under a key, for a tag of `N` bytes. `N` is 16, 20, 28, 32, 48 or
+/// 64.
+#[derive(Drop)]
+pub struct Blake2bMac<const N: usize> {
+    state: State,
+}
+
+/// BLAKE2b with a key, and a tag of 64 bytes
+pub type Blake2bMac512 = Blake2bMac<64>;
+
+impl<const N: usize> Model for Blake2bMac<N> {
+    ghost Value = { specs.Hasher };
+    ghost Blake2bMac = { λ state. state };
+}
+
+impl<const N: usize> Clone for Blake2bMac<N> {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    #[inline]
+    fn clone(&self) -> Blake2bMac<N> {
+        Blake2bMac { state: self.state.clone() }
+    }
+}
+
+/// Doesn't show anything of the key or the message.
+impl<const N: usize> fmt::Debug for Blake2bMac<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Blake2bMac{} {{ ... }}", N)
+    }
+}
+
+/// The state after the key, which fills a block of its own.
+fn with_key(key: &[u8], nn: usize) -> State
+    requires some { 0 < length key.now }
+    requires fits { length key.now ≤ 64 }
+    ensures { result ≡ specs.after nn key.now [] }
+{
+    let mut block = [0; 128];
+    put(&mut block, 0, key);
+    let mut state = State::new(key.len(), nn);
+    state.update(&block);
+    state
+}
+
+impl<const N: usize> Blake2bMac<N> {
+    #[inline]
+    fn grow(&mut self, bytes: &[u8])
+        ensures {
+            (key message : List ℕ) → self.old ≡ specs.after N key message → self.new ≡ specs.after N key (message ++ bytes.now)
+        }
+    {
+        self.state.update(bytes);
+    }
+
+    #[inline]
+    fn tag(&self) -> [u8; N]
+        requires { N ≤ 64 }
+        ensures { (key message : List ℕ) → self.now ≡ specs.after N key message → result ≡ specs.blake2b N key message }
+    {
+        first(&self.state.finish())
+    }
+
+    /// Whether this is the whole tag. It compares all bytes, wherever they differ.
+    #[inline]
+    fn has(&self, tag: &[u8]) -> Result<(), MacError>
+        requires { N ≤ 64 }
+        ensures {
+            (key message : List ℕ) → self.now ≡ specs.after N key message
+            → (result ≡ Ok tt) ↔ (tag.now ≡ specs.blake2b N key message)
+        }
+    {
+        if tag.len() != N {
+            return Err(MacError);
+        }
+        if same(&self.tag(), tag) { Ok(()) } else { Err(MacError) }
+    }
+}
+
+macro_rules! sizes {
+    ($($size:literal)*) => { $(
+        impl KeyInit for Blake2bMac<$size> {
+            ghost with_key = { λ key. specs.after $size key [] };
+
+            #[inline]
+            fn new(key: &[u8; 64]) -> Blake2bMac<$size> {
+                Blake2bMac { state: with_key(key, $size) }
+            }
+
+            #[inline]
+            fn new_from_slice(key: &[u8]) -> Result<Blake2bMac<$size>, InvalidLength> {
+                if key.len() == 0 || key.len() > 64 {
+                    return Err(InvalidLength);
+                }
+                Ok(Blake2bMac { state: with_key(key, $size) })
+            }
+        }
+
+        impl Mac for Blake2bMac<$size> {
+            type Output = [u8; $size];
+            type Tag = CtOutput<$size>;
+
+            ghost after = { specs.after $size };
+            ghost tag_of = { specs.blake2b $size };
+            ghost array_of = { specs.blake2b $size };
+            ghost bytes_of = { specs.blake2b $size };
+
+            #[inline]
+            fn update(&mut self, bytes: &[u8]) {
+                self.grow(bytes);
+            }
+
+            #[inline]
+            fn finalize(self) -> CtOutput<$size> {
+                CtOutput::new(self.tag())
+            }
+
+            #[inline]
+            fn verify(self, tag: &[u8; $size]) -> Result<(), MacError> {
+                self.has(tag)
+            }
+
+            #[inline]
+            fn verify_slice(self, tag: &[u8]) -> Result<(), MacError> {
+                self.has(tag)
+            }
+        }
+    )* };
+}
+
+sizes!(16 20 28 32 48 64);

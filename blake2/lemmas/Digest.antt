@@ -1,0 +1,57 @@
+-- Copyright 2026 The evm-rattle Authors
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a caller may use without opening the spec: a digest of nn bytes has nn elements, and each is a byte.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.blake2.specs.Rfc7693 use F, blake2b, block, blocks_in, chained, fill, hashed, initial, keyed, to_bytes
+from Rattle.core.specs.Numbers.Bits use little_endian
+from native.List use get_elem?, length, length-take_of_le, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some
+from std.Path use refl, ◌≡◌
+
+pub length-blake2b : (nn : ℕ) (key message : List ℕ) → nn ≤ 64 → length (blake2b nn key message) ≡ nn
+unfolding blake2b
+length-blake2b nn key message fits =
+    length-take_of_le nn (to_bytes (hashed (initial (length key) nn) (keyed key message))) fits
+
+-- ---- Each is a byte
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes list = (i byte : ℕ) → get_elem? list i ≡ some byte → byte < 256
+
+no_bytes : Bytes []
+no_bytes i byte is = absurd (none-ne-some byte is)
+
+one_more : (first : ℕ) (rest : List ℕ) → first < 256 → Bytes rest → Bytes (first ∷ rest)
+one_more first rest small others zero byte is = grind_qf only (small, is)
+one_more first rest small others (suc i) byte is = others i byte is
+
+both : (front back : List ℕ) → Bytes front → Bytes back → Bytes (front ++ back)
+both [] back _ others = others
+both (byte ∷ front) back these others =
+    one_more byte (front ++ back) (these 0 byte refl) (both front back (λ i. these (suc i)) others)
+
+bytes_of_number : (count n : ℕ) → Bytes (little_endian count n)
+bytes_of_number zero n = no_bytes
+bytes_of_number (suc count) n =
+    one_more (n % 256) (little_endian count (n / 256)) (omega only) (bytes_of_number count (n / 256))
+
+bytes_of_words : (words : List ℕ) → Bytes (to_bytes words)
+bytes_of_words [] = no_bytes
+bytes_of_words (word ∷ rest) =
+    both (little_endian 8 word) (to_bytes rest) (bytes_of_number 8 word) (bytes_of_words rest)
+
+front_of : (n : ℕ) (list : List ℕ) → Bytes list → Bytes (take n list)
+front_of zero list each = no_bytes
+front_of (suc n) [] each = no_bytes
+front_of (suc n) (x ∷ list) each =
+    one_more x (take n list) (each 0 x refl) (front_of n list (λ i. each (suc i)))
+
+pub blake2b-byte : (nn : ℕ) (key message : List ℕ) → Bytes (blake2b nn key message)
+unfolding blake2b
+blake2b-byte nn key message =
+    let words = hashed (initial (length key) nn) (keyed key message) in
+    front_of nn (to_bytes words) (bytes_of_words words)

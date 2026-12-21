@@ -1,0 +1,210 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The states, the hashers and the keyed ones: the answers to the goals that the default tactic leaves. The lemmas on
+-- blocks are in `Chain`.
+from RattleGenerated.Prelude use ThisTarget
+mod Hashers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, Ok, ◌↔◌
+use Rattle.blake2.crate.needs as needs
+from Rattle.blake2.crate.proofs.Chain use
+    Holds, filled, holds, is-holding, kept-long, kept-short, last-block, nothing, put-is, state
+from Rattle.blake2.crate.proofs.Lists use read
+from Rattle.blake2.specs use IV, at, chain, compress, fill, hashed, initial, keyed, paste, to_bytes, words
+from Rattle.blake2.specs.Lemmas.Digest use length-blake2b
+from Rattle.blake2.specs.Rfc7693 use blake2b
+from Rattle.blake2.specs.State use after, holding
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from native.Bool use eqb
+from native.List use
+    drop, drop-replicate, length, length-append, length-drop, length-take_of_le, replicate, set, take, take-append-drop
+from std.Bool use Bool, cond, false, true, true≢false
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub bytes-put-returns {𝓁} : needs.bytes-put-returns-goal {𝓁}
+bytes-put-returns known =
+    known.end-target
+    ∙ put-is known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest
+        known.split_at_mut.ensures.writes_back known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+-- ---- The state
+
+pub state-impl-State-new-returns {𝓁} : needs.state-impl-State-new-returns-goal {𝓁}
+state-impl-State-new-returns known =
+    let kk = known.args.kk in
+    let first : known.element-value.value ≡ at IV 0 = sym (read IV 0 known.element-value.is) in
+    let shifted : kk * 2 ^ 8 % 2 ^ 64 ≡ kk * 2 ^ 8 = omega only known.requires in
+    is-holding (initial kk known.args.nn) []
+      (set IV 0 (bit_xor (bit_xor (bit_xor known.element-value.value 0x01010000) (kk * 2 ^ 8 % 2 ^ 64)) known.args.nn))
+      (replicate 128 0) 0 0
+      (ap₂ (λ a b. set IV 0 (bit_xor (bit_xor (bit_xor a 0x01010000) b) known.args.nn)) first shifted) refl refl
+
+pub state-impl-State-update-returns-then-len-kept {𝓁} : needs.state-impl-State-update-returns-then-len-kept-goal {𝓁}
+state-impl-State-update-returns-then-len-kept known h all is =
+    let self = known.fields_of-self in
+    let room = known.ranges-fields_of-self.self-buffer-length in
+    let piece = known.args.bytes.now in
+    let fits : self.kept ≤ 128 = known.invariant_of-self.fits in
+    let held = holds h all self.h self.buffer self.count self.kept room fits (sym self.is ∙ is) in
+    known.end-self
+    ∙ ap (state self.h self.count known.borrow-put.new) (ap (λ n. self.kept + n) known.len-then-len-kept.ensures.value)
+    ∙ kept-short h all self.h self.buffer known.borrow-put.new piece self.count self.kept room held
+        (omega only (known.if-len-kept.is, known.len.ensures.value, fits)) known.put.ensures.value
+
+pub state-impl-State-update-returns {𝓁} : needs.state-impl-State-update-returns-goal {𝓁}
+state-impl-State-update-returns known h all is =
+    let self = known.fields_of-self in
+    let room = known.ranges-fields_of-self.self-buffer-length in
+    let piece = known.args.bytes.now in
+    let fits : self.kept ≤ 128 = known.invariant_of-self.fits in
+    let held = holds h all self.h self.buffer self.count self.kept room fits (sym self.is ∙ is) in
+    let long : 128 - self.kept < length piece = omega only (known.if-len-kept.is, known.len.ensures.value) in
+    let joined = known.if-kept-ne0 in
+    let rest = joined.rest.now in
+    let tail = known.split_at-tail.result.1.now in
+    let blocks : known.blocks.result ≡ (length rest - 1) / 128 =
+      known.blocks.is ∙ ap (λ n. (n - 1) / 128) known.len-2.ensures.value in
+    let end : (front : List ℕ) (k : ℕ) → length front ≡ 128 * k → joined.self-h ≡ chain h 0 front k
+        → joined.self-count ≡ 128 * k % 2 ^ 128 → 0 < length rest
+        → state known.borrow-compress_blocks-2.new known.compress_blocks-count-2.result known.borrow-put-2.new
+          known.len-kept.result ≡ holding h (front ++ rest) =
+      λ front k size value_is count_is some.
+        ap (state known.borrow-compress_blocks-2.new known.compress_blocks-count-2.result known.borrow-put-2.new)
+          {y = 0 + length tail} (omega only known.len-kept.ensures.value)
+        ∙ kept-long h front joined.self-h known.borrow-compress_blocks-2.new rest tail joined.self-buffer
+          known.borrow-put-2.new k joined.self-count known.compress_blocks-count-2.result known.blocks.result
+          size value_is count_is some blocks known.compress_blocks-count-2.ensures.value
+          known.compress_blocks-count-2.ensures.count known.split_at-tail.ensures.rest known.put-2.ensures.value in
+    known.end-self
+    ∙ elim joined.branch [
+      | inl way ↦
+        let first = way.split_at-first.result.0.now in
+        let n = (length all - 1) / 128 in
+        let is_first : first ≡ take (128 - self.kept) piece = way.split_at-first.ensures.front in
+        let is_rest : rest ≡ drop (128 - self.kept) piece =
+          ap (λ r. r.now) way.rest-is ∙ way.split_at-first.ensures.rest in
+        let size : length first ≡ 128 - self.kept =
+          ap length is_first ∙ length-take_of_le (128 - self.kept) piece (omega only long) in
+        let some : 0 < self.kept = omega only way.if-kept-ne0.is in
+        let next = filled h all self.h self.buffer way.borrow-put-then-kept-ne0.new way.borrow-compress_blocks.new first
+          self.count self.kept room held (omega only (size, fits)) some way.put-then-kept-ne0.ensures.value
+          way.compress_blocks-count.ensures.value in
+        end (all ++ first) (n + 1) next.0 (way.self-h-is ∙ next.1)
+          (omega only (way.self-count-is, way.compress_blocks-count.ensures.count, held.count))
+          (omega only (ap length is_rest, length-drop (128 - self.kept) piece, long))
+        ∙ ap (holding h) (append_assoc all first rest
+          ∙ ap (λ it. all ++ it) (ap₂ ◌++◌ is_first is_rest ∙ take-append-drop (128 - self.kept) piece))
+      | inr way ↦
+        let before = nothing h all self.h self.buffer self.count self.kept held way.if-kept-ne0.is in
+        let is_rest : rest ≡ piece = ap (λ r. r.now) way.rest-is in
+        end [] 0 refl (way.self-h-is ∙ before.1) (way.self-count-is ∙ before.2)
+          (omega only (ap length is_rest, long, way.if-kept-ne0.is))
+        ∙ ap (holding h) (is_rest ∙ ap (λ it. it ++ piece) (sym before.0))
+    ]
+
+pub state-impl-State-finish-returns {𝓁} : needs.state-impl-State-finish-returns-goal {𝓁}
+state-impl-State-finish-returns known h all is =
+    let self = known.fields_of-self in
+    let room = known.ranges-fields_of-self.self-buffer-length in
+    let fits : self.kept ≤ 128 = known.invariant_of-self.fits in
+    let held = holds h all self.h self.buffer self.count self.kept room fits (sym self.is ∙ is) in
+    let last = known.borrow-put.new in
+    let total = known.wrapping_add-count.result in
+    known.to_bytes.ensures.value
+    ∙ ap to_bytes (known.compress.ensures.value
+      ∙ ap (λ m. compress 12 self.h m known.low.result known.low-2.result true) known.load.ensures.value
+      ∙ ap₂ (λ a b. compress 12 self.h (words 16 last 0) a b true) known.low.ensures.value known.low-2.ensures.value
+      ∙ last-block h all self.h self.buffer last self.count self.kept total room fits held
+        (known.put.ensures.value ∙ ap (paste 0 (replicate 128 0)) known.split_at.ensures.front)
+        known.wrapping_add-count.ensures.value)
+
+-- ---- The hash function
+
+pub hasher-impl-Blake2b-N-start-returns {𝓁} : needs.hasher-impl-Blake2b-N-start-returns-goal {𝓁}
+unfolding after
+hasher-impl-Blake2b-N-start-returns generics known = known.new.ensures.value
+
+pub hasher-impl-Blake2b-N-grow-returns {𝓁} : needs.hasher-impl-Blake2b-N-grow-returns-goal {𝓁}
+unfolding after
+hasher-impl-Blake2b-N-grow-returns generics known message is =
+    known.end-self ∙ known.update.ensures.value (initial 0 generics.N) message (sym known.fields_of-self.is ∙ is)
+
+pub hasher-impl-Blake2b-N-digest_so_far-returns {𝓁} : needs.hasher-impl-Blake2b-N-digest_so_far-returns-goal {𝓁}
+unfolding after blake2b
+hasher-impl-Blake2b-N-digest_so_far-returns generics known message is =
+    known.first.ensures.value
+    ∙ ap (take generics.N) (known.finish.ensures.value (initial 0 generics.N) message (sym known.fields_of-self.is ∙ is))
+
+-- ---- With a key
+
+-- A key's block, with no message behind it
+alone : (block : List ℕ) (b : Bool) → b ≡ false → cond b [] (block ++ []) ≡ block
+alone block true is = absurd (true≢false is)
+alone block false is = append-nil block
+
+pub mac-with_key-returns {𝓁} : needs.mac-with_key-returns-goal {𝓁}
+unfolding after
+mac-with_key-returns known =
+    let key = known.args.key.now in
+    let size : known.len.result ≡ length key = known.len.ensures.value in
+    let some : eqb (length key) 0 ≡ false = grind only (known.requires.some) in
+    let z : 128 * cond (eqb (length key) 0) 1 ((length key + 127) / 128) - length key ≡ 128 - (0 + length key) =
+      rw some (omega only (known.requires.some, known.requires.fits)) in
+    let block : known.borrow-put.new ≡ fill key =
+      known.put.ensures.value
+      ∙ ap (λ it. key ++ it) (drop-replicate (0 + length key) 128 0 ∙ ap (λ n. replicate n 0) (sym z)) in
+    let one : keyed key [] ≡ fill key = alone (fill key) (eqb (length key) 0) some in
+    known.update.ensures.value (initial known.len.result known.args.nn) [] known.new-state.ensures.value
+    ∙ ap₂ (λ n it. holding (initial n known.args.nn) it) size (block ∙ sym one)
+
+-- More bytes after the key and a message
+more : (key message bytes : List ℕ) → keyed key message ++ bytes ≡ keyed key (message ++ bytes)
+more key message bytes = go (eqb (length key) 0)
+  where
+    go : (b : Bool) → cond b message (fill key ++ message) ++ bytes ≡ cond b (message ++ bytes) (fill key ++ (message ++ bytes))
+    go true = refl
+    go false = append_assoc (fill key) message bytes
+
+pub mac-impl-Blake2bMac-N-grow-returns {𝓁} : needs.mac-impl-Blake2bMac-N-grow-returns-goal {𝓁}
+unfolding after
+mac-impl-Blake2bMac-N-grow-returns generics known key message is =
+    known.end-self
+    ∙ known.update.ensures.value (initial (length key) generics.N) (keyed key message) (sym known.fields_of-self.is ∙ is)
+    ∙ ap (holding (initial (length key) generics.N)) (more key message known.args.bytes.now)
+
+pub mac-impl-Blake2bMac-N-tag-returns {𝓁} : needs.mac-impl-Blake2bMac-N-tag-returns-goal {𝓁}
+unfolding after blake2b
+mac-impl-Blake2bMac-N-tag-returns generics known key message is =
+    known.first.ensures.value
+    ∙ ap (take generics.N)
+      (known.finish.ensures.value (initial (length key) generics.N) (keyed key message) (sym known.fields_of-self.is ∙ is))
+
+pub mac-impl-Blake2bMac-N-has-returns {𝓁} : needs.mac-impl-Blake2bMac-N-has-returns-goal {𝓁}
+mac-impl-Blake2bMac-N-has-returns generics known key message is =
+    let right : known.tag.result ≡ blake2b generics.N key message = known.tag.ensures.value key message is in
+    let equal = text_eq-eq known.tag.result known.args.tag.now in
+    elim known.if-same.branch [
+      | inl way ↦
+        (λ _. sym (equal.0 (sym known.same.ensures.value ∙ way.if-same.is)) ∙ right, λ _. way.value-is)
+      | inr way ↦
+        (λ ok. absurd (grind only (ok, way.value-is)),
+          λ so. absurd (grind only (equal.1 (right ∙ sym so), known.same.ensures.value, way.if-same.is)))
+    ]
+
+pub mac-impl-Blake2bMac-N-has-returns-then-len {𝓁} : needs.mac-impl-Blake2bMac-N-has-returns-then-len-goal {𝓁}
+mac-impl-Blake2bMac-N-has-returns-then-len generics known key message is =
+    let size = length-blake2b generics.N key message known.requires in
+    (λ ok. absurd (grind only (ok)),
+      λ so. absurd (known.if-len.is (known.len.ensures.value ∙ ap length so ∙ size)))

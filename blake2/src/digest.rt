@@ -1,0 +1,271 @@
+// Copyright 2026 The blake2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The interfaces of hash functions with and without a key, as in the Rust crate `digest`.
+
+use crate::bytes::same;
+use std::fmt;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
+
+/// A hasher that takes a message in pieces and gives its digest.
+///
+/// Contracts see a hasher by the message that it has got: `after message` is the hasher after that message, in
+/// whatever pieces it came.
+pub trait Digest {
+    /// The digest, as an array of bytes.
+    type Output;
+
+    ghost after: { List ℕ → Self };
+    ghost digest_of: { List ℕ → Self-Output };
+    ghost size: { ℕ };
+
+    /// A hasher that has got nothing yet.
+    fn new() -> Self
+        ensures { result ≡ after [] };
+
+    /// Adds these bytes at the end of the message. `update` does the same for anything that can be seen as bytes.
+    fn update_bytes(&mut self, bytes: &[u8])
+        ensures { (message : List ℕ) → self.old ≡ after message → self.new ≡ after (message ++ bytes.now) };
+
+    /// The digest of the message.
+    fn finalize(self) -> Self::Output
+        ensures { (message : List ℕ) → self ≡ after message → result ≡ digest_of message };
+
+    /// The digest of the message. The hasher is then like a new one.
+    fn finalize_reset(&mut self) -> Self::Output
+        ensures { (message : List ℕ) → self.old ≡ after message → result ≡ digest_of message }
+        ensures fresh { self.new ≡ after [] };
+
+    /// Forgets the message.
+    fn reset(&mut self)
+        ensures { self.new ≡ after [] };
+
+    /// How many bytes a digest has.
+    fn output_size() -> usize
+        ensures { result ≡ size };
+
+    /// A hasher that has got `data`.
+    #[inline]
+    final fn new_with_prefix<T: AsRef<[u8]> + Drop>(data: T) -> Self
+        ensures { (bytes : List ℕ) × T-AsSlice.as_ref_gives «data» bytes × (result ≡ Self-Digest.after bytes) }
+    {
+        let mut hasher = Self::new();
+        hasher.update_bytes(data.as_ref());
+        hasher
+    }
+
+    /// Adds `data` at the end of the message.
+    #[inline]
+    final fn update<T: AsRef<[u8]> + Drop>(&mut self, data: T)
+        ensures {
+            (bytes : List ℕ) × T-AsSlice.as_ref_gives «data» bytes
+            × ((message : List ℕ)
+              → self.old ≡ Self-Digest.after message
+              → self.new ≡ Self-Digest.after (message ++ bytes))
+        }
+    {
+        self.update_bytes(data.as_ref());
+    }
+
+    /// The same for a chain of calls.
+    #[inline]
+    final fn chain_update<T: AsRef<[u8]> + Drop>(mut self, data: T) -> Self
+        ensures {
+            (bytes : List ℕ) × T-AsSlice.as_ref_gives «data» bytes
+            × ((message : List ℕ)
+              → self ≡ Self-Digest.after message
+              → result ≡ Self-Digest.after (message ++ bytes))
+        }
+    {
+        self.update_bytes(data.as_ref());
+        self
+    }
+
+    /// Writes the digest of the message to `out`.
+    #[inline]
+    final fn finalize_into(self, out: &mut Self::Output)
+    where
+        Self::Output: Drop,
+        ensures {
+            (message : List ℕ) → self ≡ Self-Digest.after message → out.new ≡ Self-Digest.digest_of message
+        }
+    {
+        *out = self.finalize();
+    }
+
+    /// Writes the digest of the message to `out`. The hasher is then like a new one.
+    #[inline]
+    final fn finalize_into_reset(&mut self, out: &mut Self::Output)
+    where
+        Self::Output: Drop,
+        ensures {
+            (message : List ℕ) → self.old ≡ Self-Digest.after message → out.new ≡ Self-Digest.digest_of message
+        }
+        ensures fresh { self.new ≡ Self-Digest.after [] }
+    {
+        *out = self.finalize_reset();
+    }
+
+    /// The digest of `data`.
+    #[inline]
+    final fn digest<T: AsRef<[u8]> + Drop>(data: T) -> Self::Output
+        ensures { (bytes : List ℕ) × T-AsSlice.as_ref_gives «data» bytes × (result ≡ Self-Digest.digest_of bytes) }
+    {
+        let mut hasher = Self::new();
+        hasher.update_bytes(data.as_ref());
+        hasher.finalize()
+    }
+}
+
+/// The key has a length that the function doesn't take.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InvalidLength;
+
+impl fmt::Display for InvalidLength {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Invalid Length")
+    }
+}
+
+/// The tag isn't that of the message.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MacError;
+
+impl fmt::Display for MacError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MAC tag mismatch")
+    }
+}
+
+/// The tag of a message. `==` looks at all its bytes, wherever two tags differ.
+#[derive(Drop)]
+pub struct CtOutput<const N: usize> {
+    bytes: [u8; N],
+}
+
+impl<const N: usize> Model for CtOutput<N> {
+    ghost Value = { List ℕ };
+    ghost CtOutput = { λ bytes. bytes };
+}
+
+impl<const N: usize> CtOutput<N> {
+    /// Wraps these bytes.
+    #[inline]
+    pub fn new(bytes: [u8; N]) -> CtOutput<N>
+        ensures { result ≡ bytes }
+    {
+        CtOutput { bytes }
+    }
+
+    /// The bytes. `==` on them stops at the first difference, so compare tags with `verify` or as a `CtOutput`.
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8; N]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+
+    /// The same, as a copy.
+    #[inline]
+    pub fn into_bytes(&self) -> [u8; N]
+        ensures { result ≡ self.now }
+    {
+        self.bytes
+    }
+}
+
+impl<const N: usize> Clone for CtOutput<N> {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    #[inline]
+    fn clone(&self) -> CtOutput<N> {
+        CtOutput { bytes: self.bytes }
+    }
+}
+
+impl<const N: usize> PartialEq for CtOutput<N> {
+    ghost eq = { text_eq };
+
+    #[inline]
+    fn eq(&self, other: &CtOutput<N>) -> bool {
+        same(&self.bytes, &other.bytes)
+    }
+}
+
+impl<const N: usize> Eq for CtOutput<N> {}
+
+/// Doesn't show the tag.
+impl<const N: usize> fmt::Debug for CtOutput<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CtOutput { ... }")
+    }
+}
+
+/// A function that starts with a key.
+pub trait KeyInit {
+    /// What has got this key and nothing else
+    ghost with_key: { List ℕ → Self };
+
+    /// Takes a key of the full length.
+    fn new(key: &[u8; 64]) -> Self
+        ensures { result ≡ with_key key.now };
+
+    /// Takes a key of 1 to 64 bytes.
+    fn new_from_slice(key: &[u8]) -> Result<Self, InvalidLength>
+        ensures fits { 0 < length key.now → length key.now ≤ 64 → result ≡ Ok (with_key key.now) }
+        ensures empty { length key.now ≡ 0 → result ≡ Err record {} }
+        ensures long { 64 < length key.now → result ≡ Err record {} };
+}
+
+/// A message authentication code that takes a message in pieces and gives its tag.
+///
+/// Contracts see it by the key and the message that it has got, as `after key message`.
+pub trait Mac {
+    /// The tag, as an array of bytes.
+    type Output;
+    /// The tag, so that `==` takes the same time wherever two of them differ.
+    type Tag;
+
+    ghost after: { (key message : List ℕ) → Self };
+    ghost tag_of: { (key message : List ℕ) → Self-Tag };
+    ghost array_of: { (key message : List ℕ) → Self-Output };
+    ghost bytes_of: { (key message : List ℕ) → List ℕ };
+
+    /// Adds these bytes at the end of the message.
+    fn update(&mut self, bytes: &[u8])
+        ensures { (key message : List ℕ) → self.old ≡ after key message → self.new ≡ after key (message ++ bytes.now) };
+
+    /// The tag of the message.
+    fn finalize(self) -> Self::Tag
+        ensures { (key message : List ℕ) → self ≡ after key message → result ≡ tag_of key message };
+
+    /// Whether this is the tag of the message.
+    fn verify(self, tag: &Self::Output) -> Result<(), MacError>
+        ensures {
+            (key message : List ℕ) → self ≡ after key message → (result ≡ Ok tt) ↔ (tag.now ≡ array_of key message)
+        };
+
+    /// Whether these bytes are the tag of the message. A part of the tag isn't enough.
+    fn verify_slice(self, tag: &[u8]) -> Result<(), MacError>
+        ensures {
+            (key message : List ℕ) → self ≡ after key message → (result ≡ Ok tt) ↔ (tag.now ≡ bytes_of key message)
+        };
+
+    /// `update` for a chain of calls, with anything that can be seen as bytes.
+    #[inline]
+    final fn chain_update<T: AsRef<[u8]> + Drop>(mut self, data: T) -> Self
+        ensures {
+            (bytes : List ℕ) × T-AsSlice.as_ref_gives «data» bytes
+            × ((key message : List ℕ)
+              → self ≡ Self-Mac.after key message
+              → result ≡ Self-Mac.after key (message ++ bytes))
+        }
+    {
+        self.update(data.as_ref());
+        self
+    }
+}

@@ -1,0 +1,32 @@
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts see of a hasher.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.blake2.specs.Rfc7693 use chained, initial, keyed
+from native.List use drop, length
+from std.List use List
+
+-- The hash value after some blocks, how many bytes they had, which counts modulo 2 ^ 128, and the bytes after them
+pub record Hasher : Type 0 where
+  pub value : List ℕ
+  pub count : ℕ
+  pub rest : List ℕ
+
+-- How many blocks a hasher takes in. It holds the last one back, even if it is full, since F has to know which one is
+-- the last.
+abbrev pub taken : List ℕ → ℕ
+taken bytes = (length bytes - 1) / 128
+
+-- The hasher that started with the hash value `h` and has got these bytes. It doesn't matter in which pieces.
+unfoldable pub holding : (h bytes : List ℕ) → Hasher
+holding h bytes = record {
+  value = chained h bytes (taken bytes);
+  count = 128 * taken bytes % 2 ^ 128;
+  rest = drop (128 * taken bytes) bytes;
+}
+
+-- The hasher for digests of nn bytes that has got a key and then this message
+unfoldable pub after : (nn : ℕ) (key message : List ℕ) → Hasher
+after nn key message = holding (initial (length key) nn) (keyed key message)

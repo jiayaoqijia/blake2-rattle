@@ -1,0 +1,104 @@
+-- Copyright 2026 The evm-rattle Authors
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals on words and bytes
+from RattleGenerated.Prelude use ThisTarget
+mod Loading ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.blake2.crate.needs as needs
+from Rattle.blake2.crate.proofs.Bytes use written
+from Rattle.blake2.crate.proofs.Lists use eight
+from Rattle.blake2.specs use to_bytes, word
+from native.List use drop, drop_of_length-le, length, replicate, take
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- The code adds to the place, and the spec counts up from it.
+pub bytes-load-returns {𝓁} : needs.bytes-load-returns-goal {𝓁}
+bytes-load-returns known =
+    let input = known.args.input.now in
+    let at = known.args.at in
+    (ap₂ ◌∷◌ (known.word.ensures.value)
+      (ap₂ ◌∷◌ (known.word-2.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-3.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-4.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-5.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-6.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-7.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-8.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-9.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-10.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-11.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-12.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-13.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-14.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-15.ensures.value ∙ ap (word input) (omega only))
+      (ap₂ ◌∷◌ (known.word-16.ensures.value ∙ ap (word input) (omega only))
+      refl))))))))))))))))
+
+pub bytes-to_bytes-returns {𝓁} : needs.bytes-to_bytes-returns-goal {𝓁}
+unfolding replicate
+bytes-to_bytes-returns known =
+    let words = known.args.words.now in
+    -- What is written, and the bytes after each write
+    let g1 = known.to_le_bytes-chunk_at_mut in
+    let g2 = known.to_le_bytes-chunk_at_mut-2 in
+    let g3 = known.to_le_bytes-chunk_at_mut-3 in
+    let g4 = known.to_le_bytes-chunk_at_mut-4 in
+    let g5 = known.to_le_bytes-chunk_at_mut-5 in
+    let g6 = known.to_le_bytes-chunk_at_mut-6 in
+    let g7 = known.to_le_bytes-chunk_at_mut-7 in
+    let g8 = known.to_le_bytes-chunk_at_mut-8 in
+    let b0 : List ℕ = replicate 64 0 in
+    let b1 = known.borrow-chunk_at_mut.new in
+    let b2 = known.borrow-chunk_at_mut-2.new in
+    let b3 = known.borrow-chunk_at_mut-3.new in
+    let b4 = known.borrow-chunk_at_mut-4.new in
+    let b5 = known.borrow-chunk_at_mut-5.new in
+    let b6 = known.borrow-chunk_at_mut-6.new in
+    let b7 = known.borrow-chunk_at_mut-7.new in
+    let b8 = known.borrow-chunk_at_mut-8.new in
+    -- The bytes that are done after each write
+    let f0 : List ℕ = [] in
+    let f1 = f0 ++ g1.result in
+    let f2 = f1 ++ g2.result in
+    let f3 = f2 ++ g3.result in
+    let f4 = f3 ++ g4.result in
+    let f5 = f4 ++ g5.result in
+    let f6 = f5 ++ g6.result in
+    let f7 = f6 ++ g7.result in
+    let f8 = f7 ++ g8.result in
+    let s1 = written {old = b0} {front = f0} refl g1.range-length refl
+      (known.chunk_at_mut.ensures.after (ap length known.end-value ∙ g1.range-length)
+        ∙ ap (λ it. take 0 b0 ++ it ++ drop 8 b0) known.end-value) in
+    let s2 = written {old = b1} {front = f1} s1.0 g2.range-length s1.1
+      (known.chunk_at_mut-2.ensures.after (ap length known.end-value-2 ∙ g2.range-length)
+        ∙ ap (λ it. take 8 b1 ++ it ++ drop 16 b1) known.end-value-2) in
+    let s3 = written {old = b2} {front = f2} s2.0 g3.range-length s2.1
+      (known.chunk_at_mut-3.ensures.after (ap length known.end-value-3 ∙ g3.range-length)
+        ∙ ap (λ it. take 16 b2 ++ it ++ drop 24 b2) known.end-value-3) in
+    let s4 = written {old = b3} {front = f3} s3.0 g4.range-length s3.1
+      (known.chunk_at_mut-4.ensures.after (ap length known.end-value-4 ∙ g4.range-length)
+        ∙ ap (λ it. take 24 b3 ++ it ++ drop 32 b3) known.end-value-4) in
+    let s5 = written {old = b4} {front = f4} s4.0 g5.range-length s4.1
+      (known.chunk_at_mut-5.ensures.after (ap length known.end-value-5 ∙ g5.range-length)
+        ∙ ap (λ it. take 32 b4 ++ it ++ drop 40 b4) known.end-value-5) in
+    let s6 = written {old = b5} {front = f5} s5.0 g6.range-length s5.1
+      (known.chunk_at_mut-6.ensures.after (ap length known.end-value-6 ∙ g6.range-length)
+        ∙ ap (λ it. take 40 b5 ++ it ++ drop 48 b5) known.end-value-6) in
+    let s7 = written {old = b6} {front = f6} s6.0 g7.range-length s6.1
+      (known.chunk_at_mut-7.ensures.after (ap length known.end-value-7 ∙ g7.range-length)
+        ∙ ap (λ it. take 48 b6 ++ it ++ drop 56 b6) known.end-value-7) in
+    let s8 = written {old = b7} {front = f7} s7.0 g8.range-length s7.1
+      (known.chunk_at_mut-8.ensures.after (ap length known.end-value-8 ∙ g8.range-length)
+        ∙ ap (λ it. take 56 b7 ++ it ++ drop 64 b7) known.end-value-8) in
+    s8.1
+    ∙ ap (λ it. f8 ++ it) (drop_of_length-le b8 {i = 64} (omega only known.ranges-returned-bytes-8.bytes-length))
+    ∙ append-nil f8
+    ∙ rw (g1.ensures.value, g2.ensures.value, g3.ensures.value, g4.ensures.value, g5.ensures.value,
+      g6.ensures.value, g7.ensures.value, g8.ensures.value)
+      (ap to_bytes (sym (eight words known.ranges.words-length
+        known.element-words.is known.element-words-2.is known.element-words-3.is known.element-words-4.is
+        known.element-words-5.is known.element-words-6.is known.element-words-7.is known.element-words-8.is)))

@@ -1,0 +1,35 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.blake2.crate.given use bytes-same-given, compression-all_rounds-given, state-compress_blocks-given
+from Rattle.blake2.specs use chain, equal, first_rounds
+from native.Bool use eqb
+from native.List use length, take
+from std.Path use ◌≡◌
+
+abbrev pub compression-all_rounds {𝓁} : compression-all_rounds-given {𝓁, _}
+compression-all_rounds = record {
+  ten = λ now. (now.i ≤ now.rounds) × (now.i % 10 ≡ 0) × (now.v.old ≡ first_rounds now.i now.m.now now.args.v.old);
+  ten-measure = λ now. now.rounds - now.i;
+}
+
+abbrev pub bytes-same {𝓁} : bytes-same-given {𝓁, _}
+bytes-same = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now) × (eqb now.different 0 ≡ equal (take now.i now.a.now) (take now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub state-compress_blocks {𝓁} : state-compress_blocks-given {𝓁, _}
+state-compress_blocks = record {
+  loop-i = λ now.
+    (now.i ≤ now.blocks) × (now.count ≡ (now.before + 128 * now.i) % 2 ^ 128)
+    × (now.h.old ≡ chain now.args.h.old now.before now.bytes.now now.i);
+  loop-i-measure = λ now. now.blocks - now.i;
+}

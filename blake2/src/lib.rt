@@ -1,0 +1,24 @@
+// Copyright 2026 The evm-rattle Authors
+// Copyright 2026 The blake2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! BLAKE2b, proved to compute what RFC 7693 defines, with the interface of the Rust crate `blake2`
+//!
+//! `specs/Rfc7693.antt` is that definition. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+mod compression;
+pub mod digest;
+mod hasher;
+mod mac;
+mod state;
+#[cfg(test)]
+mod tests;
+
+pub use compression::compress;
+pub use digest::Digest;
+pub use hasher::{Blake2b, Blake2b128, Blake2b256, Blake2b512};
+pub use mac::{Blake2bMac, Blake2bMac512};

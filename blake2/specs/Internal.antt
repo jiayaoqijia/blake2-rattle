@@ -1,0 +1,26 @@
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the steps inside this crate say. Those for callers don't mention it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.blake2.specs.Rfc7693 use F, block
+from native.List use drop, length, take
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- h after the first `n` blocks of `bytes`, if `start` bytes came before them. The RFC's loop starts from 0.
+abbrev pub chain : (h : List ℕ) (start : ℕ) (bytes : List ℕ) (n : ℕ) → List ℕ
+chain h start bytes zero = h
+chain h start bytes (suc i) = F (chain h start bytes i) (block bytes i) (start + 128 * suc i) false
+
+-- `old` with `new` written over it from `at` on
+abbrev pub paste : (at : ℕ) (old new : List ℕ) → List ℕ
+paste at old new = take at old ++ (new ++ drop (at + length new) old)
+
+-- Whether two strings of bytes are equal, byte by byte
+abbrev pub equal : (a b : List ℕ) → Bool
+equal [] [] = true
+equal (x ∷ a) (y ∷ b) = eqb x y && equal a b
+equal _ _ = false

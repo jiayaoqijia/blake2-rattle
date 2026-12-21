@@ -1,0 +1,26 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on writing words as bytes
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.List use drop, drop_left, length, length-append, take, take_left
+from std.List use List, ◌++◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- Eight words as bytes
+
+-- `old` starts with `front`, and then the next eight elements are written.
+pub written : {old front next new : List ℕ} {place : ℕ} → length front ≡ place → length next ≡ 8
+    → old ≡ front ++ drop place old
+    → new ≡ take place old ++ next ++ drop (place + 8) old
+    → (length (front ++ next) ≡ place + 8) × (new ≡ (front ++ next) ++ drop (place + 8) new)
+written {old} {front} {next} {new} {place} size eight so_far is =
+    let both : length (front ++ next) ≡ place + 8 = omega only (size, eight, length-append front next) in
+    let same : new ≡ (front ++ next) ++ drop (place + 8) old =
+      is ∙ ap (λ it. it ++ next ++ drop (place + 8) old)
+        (ap (take place) so_far ∙ ap (λ n. take n (front ++ drop place old)) (sym size)
+          ∙ take_left front (drop place old)) in
+    let rest : drop (place + 8) new ≡ drop (place + 8) old =
+      ap₂ drop (sym both) same ∙ drop_left (front ++ next) (drop (place + 8) old) in
+    (both, same ∙ ap (λ it. (front ++ next) ++ it) (sym rest))

@@ -1,0 +1,40 @@
+-- Copyright 2026 The evm-rattle Authors
+-- Copyright 2026 The blake2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Tests of the definition alone. The proof checker computes digests from it, and compares them with published ones.
+
+mod Checks where
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.blake2.specs.Rfc7693 use blake2b
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use replicate
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- 0, 1, 2 and so on, as in the known answers of BLAKE2's authors
+from_on : (start count : ℕ) → List ℕ
+from_on start zero = []
+from_on start (suc count) = start ∷ from_on (suc start) count
+
+-- RFC 7693, appendix A: BLAKE2b-512 of "abc"
+abc : blake2b 64 [] [ 0x61, 0x62, 0x63 ]
+    ≡ big_endian 32 0xba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1
+      ++ big_endian 32 0x7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923
+unfolding blake2b replicate
+abc = refl
+
+-- Of nothing, which is one block of zeros
+nothing : blake2b 64 [] []
+    ≡ big_endian 32 0x786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419
+      ++ big_endian 32 0xd25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce
+unfolding blake2b replicate
+nothing = refl
+
+-- The first known answer with a key: the key 0, 1, .., 63, and no message
+key_alone : blake2b 64 (from_on 0 64) []
+    ≡ big_endian 32 0x10ebb67700b1868efb4417987acf4690ae9d972fb7a590c2f02871799aaa4786
+      ++ big_endian 32 0xb5e996e8f0f4eb981fc214b005f42d2ff4233499391653df7aefcbc13fc51568
+unfolding blake2b from_on replicate
+key_alone = refl
